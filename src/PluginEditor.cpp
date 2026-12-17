@@ -171,14 +171,14 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
     g.fillAll(juce::Colour(0xff232323));
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.setFont(juce::Font(20.0f, juce::Font::bold));
     g.drawText("PITCHER CLONE", 16, 10, 300, 24, juce::Justification::left);
 
     const bool voiced = processor.isVoiced();
     const float detMidi = processor.getDetectedMidi();
     const float corMidi = processor.getCorrectedMidi();
 
-    g.setFont(juce::FontOptions(15.0f, juce::Font::plain));
+    g.setFont(juce::Font(15.0f, juce::Font::plain));
     const juce::String inText = voiced && detMidi > 0.0f
         ? "IN  " + ScaleQuantizer::midiNoteName(detMidi) + "  " + centsText(detMidi)
         : "IN  --";
@@ -219,7 +219,7 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
             };
 
             // Enabled-note lanes
-            g.setFont(juce::FontOptions(10.0f));
+            g.setFont(juce::Font(10.0f));
             for (int m = (int)std::ceil(lo); m <= (int)std::floor(hi); ++m)
             {
                 const int pc = ((m % 12) + 12) % 12;
@@ -262,7 +262,7 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
     else
     {
         g.setColour(juce::Colours::grey);
-        g.setFont(juce::FontOptions(14.0f));
+        g.setFont(juce::Font(14.0f));
         g.drawText("Play a monophonic signal (voice / lead instrument)", gb, juce::Justification::centred);
     }
 
@@ -292,7 +292,7 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
             g.setColour(juce::Colours::black);
             g.drawRect(keyRect, 1.0f);
 
-            g.setFont(juce::FontOptions(11.0f));
+            g.setFont(juce::Font(11.0f));
             g.setColour(enabled ? juce::Colours::black : juce::Colours::white);
             if (pc == 0)
                 g.drawText("C" + juce::String((midiNote / 12) - 1),
@@ -350,7 +350,7 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
     }
 
     g.setColour(juce::Colours::grey);
-    g.setFont(juce::FontOptions(12.0f));
+    g.setFont(juce::Font(12.0f));
     g.drawText("Click piano notes to enable / disable them in the scale  -  yellow = detected, green = corrected",
                pb.getX(), pb.getY() - 18, pb.getWidth(), 14, juce::Justification::left);
 
