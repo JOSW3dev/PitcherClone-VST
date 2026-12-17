@@ -2,7 +2,9 @@
 #include "PluginEditor.h"
 
 PitcherCloneAudioProcessor::PitcherCloneAudioProcessor()
-    : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true).withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor(BusesProperties()
+                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "Parameters", createParameters())
 {
 }
@@ -10,23 +12,41 @@ PitcherCloneAudioProcessor::PitcherCloneAudioProcessor()
 juce::AudioProcessorValueTreeState::ParameterLayout PitcherCloneAudioProcessor::createParameters()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    using Range = juce::NormalisableRange<float>;
 
-    // Similar to FL Pitcher: Correction Speed, Pitch Ref, Fine Tune, Formant, Gender, Pan, etc
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("tune", "Tune", juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("correctionSpeed", "Correction Speed", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("pitchRef", "Pitch Ref A4", juce::NormalisableRange<float>(430.0f, 450.0f, 0.1f), 440.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("fineTune", "Fine Tune", juce::NormalisableRange<float>(-50.0f, 50.0f, 0.1f), 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("formant", "Formant", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("gender", "Gender", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("bypass", "Bypass All", juce::NormalisableRange<float>(0.0f, 1.0f, 1.0f), 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterBool>("midiEnable", "MIDI Enable", false));
+    // Same observable controls as Pitcher, clean-room implementation.
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "correctionSpeed", "Correction Speed", Range(0.0f, 100.0f, 0.1f), 70.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "fineTune", "Fine Tune", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    // Legacy id kept at same value so older states load sensibly (adds to fine tune).
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "tune", "Tune Offset", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "pitchRef", "Pitch Ref A", Range(415.0f, 466.0f, 0.1f), 440.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "formant", "Formant", Range(-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "gender", "Gender", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "pan", "Harmony Pan", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "octaveShift", "Octave Shift", Range(-2.0f, 2.0f, 1.0f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "mix", "Mix", Range(0.0f, 100.0f, 0.1f), 100.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("bypass", "Bypass All", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("midiEnable", "MIDI Mode", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("harmonize", "Harmonize", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "harmonyInterval", "Harmony Interval",
+        juce::StringArray { "Unison", "Minor 3rd", "Major 3rd", "Perfect 4th", "Perfect 5th", "Octave" },
+        4));
 
-    // 12 keys bypass (C..B)
-    const char* keyNames[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    for (int i=0;i<12;++i)
+    const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    for (int i = 0; i < 12; ++i)
     {
-        juce::String pid = "bypass" + juce::String(keyNames[i]);
-        params.push_back(std::make_unique<juce::AudioParameterBool>(pid, juce::String("Bypass ") + keyNames[i], false));
+        params.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::String("bypass") + names[i], juce::String("Disable ") + names[i], false));
     }
 
     return { params.begin(), params.end() };
@@ -34,65 +54,57 @@ juce::AudioProcessorValueTreeState::ParameterLayout PitcherCloneAudioProcessor::
 
 void PitcherCloneAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    pitchDetector.prepare(sampleRate, samplesPerBlock);
-    for (int ch=0; ch<2; ++ch) pitchShifter[ch].prepare(sampleRate, samplesPerBlock * 2);
-
-    juce::dsp::ProcessSpec spec{sampleRate, (juce::uint32)samplesPerBlock, 2};
-    inputGain.prepare(spec);
-    outputGain.prepare(spec);
+    corrector.prepare(sampleRate, samplesPerBlock);
+    setLatencySamples((int)PitchCorrector::latencySamples);
+    currentMidiNote = -1;
 }
 
-void PitcherCloneAudioProcessor::releaseResources() {}
+void PitcherCloneAudioProcessor::releaseResources()
+{
+}
 
-void PitcherCloneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void PitcherCloneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
 
-    auto totalNumInputChannels = getTotalNumInputChannels();
-    auto totalNumOutputChannels = getTotalNumOutputChannels();
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i) buffer.clear(i, 0, buffer.getNumSamples());
-
-    float tune = *apvts.getRawParameterValue("tune");
-    float correctionSpeed = *apvts.getRawParameterValue("correctionSpeed");
-    float pitchRef = *apvts.getRawParameterValue("pitchRef");
-    float fineTune = *apvts.getRawParameterValue("fineTune");
-    float formant = *apvts.getRawParameterValue("formant");
-    float gender = *apvts.getRawParameterValue("gender");
-    float bypassAll = *apvts.getRawParameterValue("bypass");
-
-    if (bypassAll >= 0.5f) return; // bypass
-
-    quantizer.setReferenceAFreq(pitchRef + fineTune * 0.01f); // crude
-
-    const char* keyNames[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    for (int i=0;i<12;++i)
+    const bool midiMode = *apvts.getRawParameterValue("midiEnable") > 0.5f;
+    for (const auto meta : midi)
     {
-        juce::String pid = "bypass" + juce::String(keyNames[i]);
-        if (auto* p = apvts.getRawParameterValue(pid))
-            quantizer.setKeyBypass(i, *p >= 0.5f);
+        const auto msg = meta.getMessage();
+        if (msg.isNoteOn())
+            currentMidiNote = msg.getNoteNumber();
+        else if (msg.isNoteOff() && msg.getNoteNumber() == currentMidiNote)
+            currentMidiNote = -1;
     }
 
-    // Detect pitch from first channel, mono sum for simplicity
-    int numSamples = buffer.getNumSamples();
-    juce::AudioBuffer<float> mono(1, numSamples);
-    mono.clear();
-    for (int ch=0; ch<totalNumInputChannels; ++ch)
-        mono.addFrom(0,0, buffer, ch, 0, numSamples, 1.0f/totalNumInputChannels);
+    PitchCorrector::Params p;
+    p.correctionSpeed = *apvts.getRawParameterValue("correctionSpeed");
+    p.fineTuneCents = *apvts.getRawParameterValue("tune") + *apvts.getRawParameterValue("fineTune");
+    p.pitchRefA = *apvts.getRawParameterValue("pitchRef");
+    p.formantSemitones = *apvts.getRawParameterValue("formant");
+    p.gender = *apvts.getRawParameterValue("gender");
+    p.harmonyPan = *apvts.getRawParameterValue("pan");
+    p.octaveShift = (int)std::lround(*apvts.getRawParameterValue("octaveShift"));
+    p.wetMix = *apvts.getRawParameterValue("mix") / 100.0f;
+    p.bypass = *apvts.getRawParameterValue("bypass") > 0.5f;
+    p.midiMode = midiMode;
+    p.harmonize = *apvts.getRawParameterValue("harmonize") > 0.5f;
 
-    float detected = pitchDetector.detect(mono.getReadPointer(0), numSamples);
-    // Apply tune offset
-    if (detected > 0) detected *= std::pow(2.0f, tune / 1200.0f);
-
-    float target = detected > 0 ? quantizer.quantize(detected) : 0.0f;
-
-    lastDetected = detected;
-    lastTarget = target;
-
-    // Pitch shift each channel
-    for (int ch=0; ch<totalNumInputChannels; ++ch)
+    if (auto* intervalParam = dynamic_cast<juce::AudioParameterChoice*>(apvts.getParameter("harmonyInterval")))
     {
-        pitchShifter[ch].process(buffer.getReadPointer(ch), buffer.getWritePointer(ch), numSamples, detected, target, correctionSpeed, formant, gender);
+        static const int intervals[6] = { 0, 3, 4, 5, 7, 12 };
+        const int idx = juce::jlimit(0, 5, intervalParam->getIndex());
+        p.harmonyIntervalSt = intervals[idx];
     }
+    p.midiFreq = (midiMode && currentMidiNote >= 0)
+        ? ScaleQuantizer::midiToFreq((float)currentMidiNote, p.pitchRefA)
+        : 0.0f;
+
+    const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    for (int pc = 0; pc < 12; ++pc)
+        p.noteEnabled[(size_t)pc] = !(*apvts.getRawParameterValue(juce::String("bypass") + names[pc]) > 0.5f);
+
+    corrector.process(buffer, p);
 }
 
 void PitcherCloneAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
@@ -111,8 +123,7 @@ void PitcherCloneAudioProcessor::setStateInformation(const void* data, int sizeI
 
 juce::AudioProcessorEditor* PitcherCloneAudioProcessor::createEditor()
 {
-    return new juce::GenericAudioProcessorEditor(*this);
-    // For custom UI, replace with PitcherCloneEditor
+    return new PitcherCloneEditor(*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

@@ -1,68 +1,101 @@
 #pragma once
-#include <cmath>
+#include <juce_core/juce_core.h>
 #include <array>
+#include <cmath>
+#include <algorithm>
 
-/*
-  Scale quantizer similar to FL Pitcher key bypass logic
-  Keys: C, C#, D, D#, E, F, F#, G, G#, A, A#, B
-  If bypass = true, that pitch class is skipped (not used as target)
-  Reference: A4 freq adjustable (Note *A* Freq)
-*/
+// Clean-room scale logic matching the observable Pitcher behaviour:
+// - a piano of 12 pitch classes; disabled classes are never chosen as targets
+// - correction snaps to the nearest enabled note (in cents), across octaves
+// - Reference A (pitchRef) sets the tuning system
 class ScaleQuantizer
 {
 public:
-    ScaleQuantizer()
+    void setNoteEnabled(int pitchClass, bool enabled)
     {
-        keyBypass.fill(false);
-        // By default all keys enabled (no bypass)
+        if (pitchClass >= 0 && pitchClass < 12)
+            noteEnabled[(size_t)pitchClass] = enabled;
     }
 
-    void setKeyBypass(int pitchClass, bool bypass)
+    bool isNoteEnabled(int pitchClass) const
     {
-        if (pitchClass >=0 && pitchClass <12) keyBypass[pitchClass] = bypass;
+        return pitchClass >= 0 && pitchClass < 12 && noteEnabled[(size_t)pitchClass];
     }
 
-    bool getKeyBypass(int pc) const { return keyBypass[pc]; }
-
-    void setReferenceAFreq(float freq) { refAFreq = freq; }
-    float getReferenceAFreq() const { return refAFreq; }
-
-    // freq -> nearest allowed midi note considering bypass
-    float quantize(float freqHz) const
+    bool anyEnabled() const
     {
-        if (freqHz <= 0.0f) return freqHz;
-        float midi = 69.0f + 12.0f * std::log2(freqHz / refAFreq);
-        int midiRound = (int)std::round(midi);
+        for (bool b : noteEnabled)
+            if (b) return true;
+        return false;
+    }
 
-        // Find nearest allowed
-        for (int offset = 0; offset <= 6; ++offset)
+    static float freqToMidi(float freqHz, float refA)
+    {
+        if (freqHz <= 0.0f || refA <= 0.0f) return 0.0f;
+        return 69.0f + 12.0f * std::log2(freqHz / refA);
+    }
+
+    static float midiToFreq(float midiNote, float refA)
+    {
+        return refA * std::pow(2.0f, (midiNote - 69.0f) / 12.0f);
+    }
+
+    static int pitchClassOfMidi(float midiNote)
+    {
+        const int m = (int)std::floor(midiNote + 0.5f);
+        int pc = m % 12;
+        return pc < 0 ? pc + 12 : pc;
+    }
+
+    // Nearest enabled midi note (integer). Falls back to nearest midi if all disabled.
+    int snapMidi(float midiNote) const
+    {
+        const int centre = (int)std::floor(midiNote + 0.5f);
+        int best = centre;
+        float bestDist = 1e9f;
+        for (int cand = centre - 24; cand <= centre + 24; ++cand)
         {
-            for (int sign = -1; sign <= 1; sign += 2)
+            int pc = ((cand % 12) + 12) % 12;
+            if (!noteEnabled[(size_t)pc])
+                continue;
+            const float d = std::abs((float)cand - midiNote);
+            if (d < bestDist)
             {
-                if (offset == 0 && sign == -1) continue;
-                int candidate = midiRound + sign * offset;
-                if (offset == 0) candidate = midiRound;
-                int pc = ((candidate % 12) + 12) % 12;
-                if (!keyBypass[pc])
-                {
-                    // Return freq of candidate
-                    return refAFreq * std::pow(2.0f, (candidate - 69) / 12.0f);
-                }
-                if (offset == 0) break;
+                bestDist = d;
+                best = cand;
             }
         }
-        // If all bypassed, return original
-        return freqHz;
+        return best;
     }
 
-    // Convert freq to note name for UI
+    float quantizeToFreq(float freqHz, float refA) const
+    {
+        if (freqHz <= 0.0f) return freqHz;
+        const float midi = freqToMidi(freqHz, refA);
+        return midiToFreq((float)snapMidi(midi), refA);
+    }
+
+    // Harmony target: transpose the (already corrected) note by intervalSt, then
+    // re-snap to the enabled scale so harmonies stay in key, like a scale-aware harmonizer.
+    float harmonizeMidi(float correctedMidi, int intervalSt) const
+    {
+        return (float)snapMidi(correctedMidi + (float)intervalSt);
+    }
+
     static const char* pitchClassName(int pc)
     {
-        static const char* names[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-        return names[pc % 12];
+        static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        return names[((pc % 12) + 12) % 12];
+    }
+
+    static juce::String midiNoteName(float midiNote)
+    {
+        const int m = (int)std::floor(midiNote + 0.5f);
+        const int pc = ((m % 12) + 12) % 12;
+        const int octave = (m / 12) - 1;
+        return juce::String(pitchClassName(pc)) + juce::String(octave);
     }
 
 private:
-    std::array<bool,12> keyBypass;
-    float refAFreq = 440.0f;
+    std::array<bool, 12> noteEnabled { true, true, true, true, true, true, true, true, true, true, true, true };
 };

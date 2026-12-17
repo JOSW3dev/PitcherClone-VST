@@ -1,95 +1,179 @@
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_core/juce_core.h>
 #include <vector>
+#include <complex>
 #include <cmath>
+#include <algorithm>
 
-/*
-  YIN pitch detection - simplified implementation from scratch
-  Based on de Cheveigné et al. 2002, not copied from Image-Line.
-  Input: mono buffer, sampleRate
-  Output: frequency Hz or 0 if unvoiced
-*/
+// Clean-room pitch detector: FFT-based autocorrelation (no code copied from FL Studio).
+// Window is 2048 samples; lag range corresponds to ~40 Hz .. 1200 Hz.
 class PitchDetector
 {
 public:
-    PitchDetector() {}
-
-    void prepare(double sampleRate_, int maxBlockSize)
+    struct Result
     {
-        sampleRate = sampleRate_;
-        yinBuffer.resize(maxBlockSize / 2);
-        threshold = 0.15f;
+        float frequency = 0.0f; // Hz, 0 if unvoiced
+        float clarity = 0.0f;   // normalized autocorrelation peak, 0..1
+        bool voiced = false;
+        float rms = 0.0f;
+    };
+
+    void prepare(double sampleRateIn)
+    {
+        sampleRate = sampleRateIn;
+        fftBuffer.assign(fftsize, {});
+        powerBuffer.assign(fftsize, 0.0f);
     }
 
-    float detect(const float* buffer, int numSamples)
+    Result detectWindow(const float* samples, int windowSize)
     {
-        if (numSamples < 2) return 0.0f;
-        int tauMax = juce::jmin(numSamples / 2, (int)yinBuffer.size() - 1);
-        if (tauMax < 2) return 0.0f;
+        Result result;
+        if (samples == nullptr || windowSize < 256 || sampleRate <= 0)
+            return result;
 
-        // Step 1: difference function
-        for (int tau = 0; tau < tauMax; ++tau) yinBuffer[tau] = 0.0f;
+        double sumSq = 0.0;
+        for (int i = 0; i < windowSize; ++i)
+            sumSq += (double)samples[i] * (double)samples[i];
+        result.rms = (float)std::sqrt(sumSq / (double)windowSize);
 
-        for (int tau = 1; tau < tauMax; ++tau)
+        // Gate absolutely silent / near-silent input.
+        if (result.rms < 0.0015f)
+            return result;
+
+        const int N = windowSize;
+        std::fill(fftBuffer.begin(), fftBuffer.end(), std::complex<float>(0.0f, 0.0f));
+        const double twoPi = 6.2831853071795864769;
+        for (int i = 0; i < N; ++i)
         {
-            float sum = 0.0f;
-            for (int j = 0; j < tauMax - tau; ++j)
+            const double w = 0.5 - 0.5 * std::cos(twoPi * (double)i / (double)(N - 1));
+            fftBuffer[(size_t)i] = std::complex<float>((float)((double)samples[i] * w), 0.0f);
+        }
+
+        fft(fftBuffer, false);
+
+        for (int i = 0; i < fftsize; ++i)
+        {
+            const float re = fftBuffer[(size_t)i].real();
+            const float im = fftBuffer[(size_t)i].imag();
+            powerBuffer[(size_t)i] = re * re + im * im;
+            fftBuffer[(size_t)i] = std::complex<float>(powerBuffer[(size_t)i], 0.0f);
+        }
+
+        fft(fftBuffer, true); // inverse: real part is circular autocorrelation
+
+        const float acf0 = fftBuffer[0].real() / (float)fftsize;
+        if (!(acf0 > 0.0f) || !std::isfinite(acf0))
+            return result;
+
+        auto normAcf = [&](int tau) -> float
+        {
+            const float v = fftBuffer[(size_t)tau].real() / (float)fftsize;
+            const float denom = acf0 * (float)(N - tau) / (float)N;
+            return denom > 0.0f ? v / denom : 0.0f;
+        };
+
+        const int minTau = juce::jmax(2, (int)std::floor(sampleRate / 1200.0));
+        const int maxTau = juce::jmin(N - 2, (int)std::ceil(sampleRate / 40.0));
+
+        float globalMax = -1.0f;
+        int globalTau = -1;
+        for (int tau = minTau; tau <= maxTau; ++tau)
+        {
+            const float v = normAcf(tau);
+            if (v > globalMax)
             {
-                float diff = buffer[j] - buffer[j + tau];
-                sum += diff * diff;
+                globalMax = v;
+                globalTau = tau;
             }
-            yinBuffer[tau] = sum;
         }
 
-        // Step 2: cumulative mean normalized difference
-        float runningSum = 0.0f;
-        yinBuffer[0] = 1.0f;
-        for (int tau = 1; tau < tauMax; ++tau)
-        {
-            runningSum += yinBuffer[tau];
-            if (runningSum != 0)
-                yinBuffer[tau] *= tau / runningSum;
-            else
-                yinBuffer[tau] = 1.0f;
-        }
+        if (globalTau < 0 || globalMax < 0.55f)
+            return result;
 
-        // Step 3: absolute threshold
-        int tauEstimate = -1;
-        for (int tau = 2; tau < tauMax; ++tau)
+        // Octave-error guard: pick the earliest strong local peak (>=92% of global max).
+        int chosenTau = globalTau;
+        const float threshold = juce::jmax(0.55f, 0.92f * globalMax);
+        for (int tau = minTau + 1; tau < maxTau; ++tau)
         {
-            if (yinBuffer[tau] < threshold)
+            const float v = normAcf(tau);
+            if (v >= threshold && v >= normAcf(tau - 1) && v >= normAcf(tau + 1))
             {
-                // Find local minimum
-                while (tau + 1 < tauMax && yinBuffer[tau + 1] < yinBuffer[tau])
-                    ++tau;
-                tauEstimate = tau;
+                chosenTau = tau;
                 break;
             }
         }
 
-        if (tauEstimate == -1) return 0.0f; // unvoiced
-
-        // Step 4: parabolic interpolation for better precision
-        float betterTau = (float)tauEstimate;
-        if (tauEstimate > 0 && tauEstimate < tauMax - 1)
+        // Parabolic interpolation around the chosen lag.
+        float betterTau = (float)chosenTau;
+        if (chosenTau > minTau && chosenTau < maxTau)
         {
-            float s0 = yinBuffer[tauEstimate - 1];
-            float s1 = yinBuffer[tauEstimate];
-            float s2 = yinBuffer[tauEstimate + 1];
-            float denom = (s0 + s2 - 2.0f * s1);
-            if (std::abs(denom) > 1e-6f)
-                betterTau = tauEstimate + (s0 - s2) / (2.0f * denom);
+            const float s0 = normAcf(chosenTau - 1);
+            const float s1 = normAcf(chosenTau);
+            const float s2 = normAcf(chosenTau + 1);
+            const float denom = s0 + s2 - 2.0f * s1;
+            if (std::abs(denom) > 1e-9f)
+                betterTau = (float)chosenTau + 0.5f * (s0 - s2) / denom;
         }
 
-        float freq = (float)sampleRate / betterTau;
-        if (freq < 50.0f || freq > 1000.0f) return 0.0f;
-        return freq;
+        if (!(betterTau > 1.0f))
+            return result;
+
+        const float freq = (float)(sampleRate / (double)betterTau);
+        if (freq < 40.0f || freq > 1200.0f || !std::isfinite(freq))
+            return result;
+
+        result.frequency = freq;
+        result.clarity = juce::jlimit(0.0f, 1.0f, normAcf(chosenTau));
+        result.voiced = result.clarity >= 0.55f;
+        if (!result.voiced)
+            result.frequency = 0.0f;
+        return result;
     }
 
-    void setThreshold(float t) { threshold = juce::jlimit(0.05f, 0.5f, t); }
-
 private:
+    static constexpr int fftOrder = 12;          // 4096
+    static constexpr int fftsize = 1 << fftOrder;
+
+    static void fft(std::vector<std::complex<float>>& a, bool inverse)
+    {
+        const int n = (int)a.size();
+        for (int i = 1, j = 0; i < n; ++i)
+        {
+            int bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1)
+                j ^= bit;
+            j ^= bit;
+            if (i < j)
+                std::swap(a[(size_t)i], a[(size_t)j]);
+        }
+
+        const double twoPi = 6.2831853071795864769;
+        for (int len = 2; len <= n; len <<= 1)
+        {
+            const double angle = twoPi / (double)len * (inverse ? 1.0 : -1.0);
+            const std::complex<float> wlen((float)std::cos(angle), (float)std::sin(angle));
+            for (int i = 0; i < n; i += len)
+            {
+                std::complex<float> w(1.0f, 0.0f);
+                for (int j = 0; j < len / 2; ++j)
+                {
+                    const std::complex<float> u = a[(size_t)(i + j)];
+                    const std::complex<float> v = a[(size_t)(i + j + len / 2)] * w;
+                    a[(size_t)(i + j)] = u + v;
+                    a[(size_t)(i + j + len / 2)] = u - v;
+                    w *= wlen;
+                }
+            }
+        }
+
+        if (inverse)
+        {
+            for (auto& x : a)
+                x /= (float)n;
+        }
+    }
+
     double sampleRate = 44100.0;
-    std::vector<float> yinBuffer;
-    float threshold = 0.15f;
+    std::vector<std::complex<float>> fftBuffer;
+    std::vector<float> powerBuffer;
 };
