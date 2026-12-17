@@ -41,6 +41,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout PitcherCloneAudioProcessor::
         "harmonyInterval", "Harmony Interval",
         juce::StringArray { "Unison", "Minor 3rd", "Major 3rd", "Perfect 4th", "Perfect 5th", "Octave" },
         4));
+    // Pitcher SCALE selector + KEY root. "Custom" (last) = manual piano boxes.
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "scalePreset", "Scale",
+        juce::StringArray { "Chromatic", "Major", "Natural Minor", "Harmonic Minor", "Major Pentatonic",
+                            "Minor Pentatonic", "Blues", "Dorian", "Mixolydian", "Custom" },
+        0));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "scaleRoot", "Key Root", Range(0.0f, 11.0f, 1.0f), 0.0f));
 
     const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     for (int i = 0; i < 12; ++i)
@@ -101,8 +109,47 @@ void PitcherCloneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
         : 0.0f;
 
     const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    for (int pc = 0; pc < 12; ++pc)
-        p.noteEnabled[(size_t)pc] = !(*apvts.getRawParameterValue(juce::String("bypass") + names[pc]) > 0.5f);
+    int presetIdx = 9; // Custom
+    if (auto* sp = dynamic_cast<juce::AudioParameterChoice*>(apvts.getParameter("scalePreset")))
+        presetIdx = sp->getIndex();
+    const int root = juce::jlimit(0, 11, (int)std::lround(*apvts.getRawParameterValue("scaleRoot")));
+
+    if (presetIdx >= 9)
+    {
+        // Custom: manual note boxes (bypassC..B params are authoritative)
+        for (int pc = 0; pc < 12; ++pc)
+            p.noteEnabled[(size_t)pc] = !(*apvts.getRawParameterValue(juce::String("bypass") + names[pc]) > 0.5f);
+    }
+    else
+    {
+        // SCALE + KEY: pattern intervals rotated by root key
+        static const int patterns[][7] = {
+            { 0, 1, 2, 3, 4, 5, 6 },       // Chromatic (uses 7 slots; handled below)
+            { 0, 2, 4, 5, 7, 9, 11 },      // Major
+            { 0, 2, 3, 5, 7, 8, 10 },      // Natural Minor
+            { 0, 2, 3, 5, 7, 8, 11 },      // Harmonic Minor
+            { 0, 2, 4, 7, 9, -1, -1 },     // Major Pentatonic
+            { 0, 3, 5, 7, 10, -1, -1 },    // Minor Pentatonic
+            { 0, 3, 5, 6, 7, 10, -1 },     // Blues
+            { 0, 2, 3, 5, 7, 9, 10 },      // Dorian
+            { 0, 2, 4, 5, 7, 9, 10 },      // Mixolydian
+        };
+        p.noteEnabled.fill(false);
+        if (presetIdx == 0)
+        {
+            p.noteEnabled.fill(true);
+        }
+        else if (presetIdx >= 1 && presetIdx <= 8)
+        {
+            for (int k = 0; k < 7; ++k)
+            {
+                const int interval = patterns[presetIdx][k];
+                if (interval < 0)
+                    continue;
+                p.noteEnabled[(size_t)((root + interval) % 12)] = true;
+            }
+        }
+    }
 
     corrector.process(buffer, p);
 }

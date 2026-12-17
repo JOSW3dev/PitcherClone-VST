@@ -1,11 +1,12 @@
 #pragma once
 #include "PluginProcessor.h"
 
-// Functional editor modelled on the observable Pitcher layout:
-// scrolling input/output pitch graph, rotary controls (Speed / Fine Tune /
-// Pitch Ref / Formant / Gender), scale-preset buttons and a clickable
-// 2-octave piano that enables/disables pitch classes. All graphics are
-// drawn with JUCE primitives - no Image-Line artwork is used or copied.
+// Editor layout modelled on the observable FL Pitcher panel:
+//  header (title + REF A), scale section (SCALE dropdown + KEY selector +
+//  12 note boxes between INPUT/OUTPUT pitch strips), lower section
+//  (SPEED fader, GENDER meter + knob, FORMANT knob, FINE TUNE fader,
+//  MIDI / OCTAVES / HARMONIZE controls, harmonize panel).
+// All graphics are drawn with JUCE primitives - no Image-Line artwork.
 class PitcherCloneEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -18,10 +19,17 @@ public:
 
 private:
     void timerCallback() override;
-    juce::Rectangle<int> graphBounds() const;
-    juce::Rectangle<int> pianoBounds() const;
-    int pitchClassAt(const juce::Point<int>& pos) const; // -1 if outside
-    float keyProgress(int midiNote) const;
+    juce::Rectangle<int> noteBoxesBounds() const;
+    juce::Rectangle<int> inputStripBounds() const;
+    juce::Rectangle<int> outputStripBounds() const;
+    juce::Rectangle<int> genderMeterBounds() const;
+    int pitchClassAt(const juce::Point<int>& pos) const;
+    bool effectiveNoteEnabled(int pc) const;
+    int scalePresetIndex() const;
+    int scaleRootIndex() const;
+    void setScalePreset(int idx);
+    void setScaleRoot(int root);
+    float stripXForMidi(float midi, juce::Rectangle<int> strip) const;
 
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -29,24 +37,25 @@ private:
 
     PitcherCloneAudioProcessor& processor;
 
-    juce::Slider speedSlider, fineTuneSlider, pitchRefSlider, formantSlider, genderSlider, panSlider, mixSlider;
-    juce::ToggleButton bypassButton { "Bypass" };
+    juce::ComboBox scaleBox;
+    juce::TextButton keyMinus { "-" };
+    juce::TextButton keyPlus { "+" };
+    juce::Slider pitchRefSlider;
+
+    juce::Slider speedSlider, fineTuneSlider, formantSlider, genderSlider, panSlider, mixSlider;
+    juce::ToggleButton bypassButton { "BYPASS" };
     juce::ToggleButton midiButton { "MIDI" };
-    juce::ToggleButton harmonizeButton { "Harmonize" };
-    juce::ComboBox harmonyIntervalBox;
+    juce::ToggleButton harmonizeButton { "HARMONIZE" };
+    juce::TextButton octaveMinus { "-" };
+    juce::TextButton octavePlus { "+" };
 
-    std::unique_ptr<SliderAttachment> speedAtt, fineTuneAtt, pitchRefAtt, formantAtt, genderAtt, panAtt, mixAtt;
+    std::unique_ptr<SliderAttachment> speedAtt, fineTuneAtt, formantAtt, genderAtt, panAtt, mixAtt, pitchRefAtt;
     std::unique_ptr<ButtonAttachment> bypassAtt, midiAtt, harmonizeAtt;
-    std::unique_ptr<ComboAttachment> harmonyAtt;
+    std::unique_ptr<ComboAttachment> scaleAtt;
 
-    juce::TextButton presetChromatic { "All notes" };
-    juce::TextButton presetMajor { "Major" };
-    juce::TextButton presetMinor { "Minor" };
-    juce::TextButton presetPenta { "Pentatonic" };
+    juce::AudioParameterChoice* scalePresetParam = nullptr;
 
-    // Two displayed octaves: C3 (48) .. B4 (71)
-    static constexpr int pianoBaseMidi = 48;
-    static constexpr int pianoOctaves = 2;
+    static constexpr int customPresetIndex = 9;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PitcherCloneEditor)
 };
