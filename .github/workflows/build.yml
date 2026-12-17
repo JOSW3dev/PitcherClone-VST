@@ -1,0 +1,67 @@
+name: Build PitcherClone VST3
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            cmake_extra: ""
+          - os: macos-latest
+            name: macOS
+            cmake_extra: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          - os: ubuntu-latest
+            name: Linux
+            cmake_extra: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev ladspa-sdk libcurl4-openssl-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_extra }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: List artifacts
+        run: |
+          ls -R build || dir build /s
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: PitcherClone-${{ matrix.name }}-VST3
+          path: |
+            build/**/PitcherClone.vst3
+            build/**/PitcherClone_artefacts/**/VST3/**
+            build/PitcherClone_artefacts/Release/VST3/**
+          if-no-files-found: warn
+
+      - name: Upload Standalone
+        uses: actions/upload-artifact@v4
+        with:
+          name: PitcherClone-${{ matrix.name }}-Standalone
+          path: |
+            build/**/PitcherClone.exe
+            build/**/PitcherClone
+            build/PitcherClone_artefacts/Release/Standalone/**
+          if-no-files-found: warn
