@@ -1,4 +1,4 @@
-name: Build PitcherClone VST3
+name: Build PitcherClone VST3 - Windows Only Cached
 
 on:
   push:
@@ -6,23 +6,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Windows
-            cmake_extra: ""
-          - os: macos-latest
-            name: macOS
-            cmake_extra: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
-          - os: ubuntu-latest
-            name: Linux
-            cmake_extra: ""
+  build-windows:
+    name: Windows VST3
+    runs-on: windows-latest
 
     steps:
       - name: Checkout
@@ -30,38 +21,67 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Linux deps
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev ladspa-sdk libcurl4-openssl-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v4
+        with:
+          key: windows-juce-${{ hashFiles('CMakeLists.txt', 'src/**') }}
+          max-size: 500M
 
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_extra }}
+      - name: Cache JUCE FetchContent and Build Deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps
+            ~/AppData/Local/JUCE
+            ${{ github.workspace }}/build/_deps/JUCE-src
+            ${{ github.workspace }}/build/_deps/JUCE-build
+            C:/Users/runneradmin/AppData/Local/JUCE
+          key: windows-juce-deps-${{ hashFiles('CMakeLists.txt') }}-v7.0.12
+          restore-keys: |
+            windows-juce-deps-
+
+      - name: Cache CMake Build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/CMakeCache.txt
+            build/CMakeFiles
+            build/PitcherClone_artefacts
+          key: windows-build-${{ hashFiles('CMakeLists.txt', 'src/**') }}
+          restore-keys: |
+            windows-build-
+
+      - name: Configure CMake (with ccache)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
       - name: List artifacts
+        shell: pwsh
         run: |
-          ls -R build || dir build /s
+          Get-ChildItem -Recurse build | Select-Object FullName -First 100
+          dir build\PitcherClone_artefacts\Release\VST3 -ErrorAction SilentlyContinue | Format-List
+          dir build\PitcherClone_artefacts\VST3 -ErrorAction SilentlyContinue | Format-List
 
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
-          name: PitcherClone-${{ matrix.name }}-VST3
+          name: PitcherClone-Windows-VST3
           path: |
             build/**/PitcherClone.vst3
             build/**/PitcherClone_artefacts/**/VST3/**
             build/PitcherClone_artefacts/Release/VST3/**
           if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload Standalone
         uses: actions/upload-artifact@v4
         with:
-          name: PitcherClone-${{ matrix.name }}-Standalone
+          name: PitcherClone-Windows-Standalone
           path: |
             build/**/PitcherClone.exe
-            build/**/PitcherClone
             build/PitcherClone_artefacts/Release/Standalone/**
           if-no-files-found: warn
+          retention-days: 30
