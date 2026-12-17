@@ -46,15 +46,19 @@ public:
         bool voiced = false;
     };
 
-    // 2048 samples (~43 ms @ 48 kHz): same order as Pitcher-class realtime
-    // correctors. The 8192-sample version was ~170 ms and unusable for live
-    // recording; horizons below are sized against this latency.
-    static constexpr int64_t latencySamples = 2048;
+    // Configurable latency (processor Latency mode): 1024 / 2048 / 4096 samples.
+    // Default 1024 = ~21 ms @ 48 kHz, ~11 ms @ 96 kHz - realtime-suitable for
+    // recording. Larger modes only improve very low-pitch detection. All
+    // analysis/synthesis horizons below are derived from the active latency.
+    static constexpr int64_t defaultLatencySamples = 1024;
     static constexpr int64_t hopSamples = 256;
     static constexpr int windowSamples = 2048;
 
-    void prepare(double sampleRateIn, int /*maxBlockSize*/)
+    void prepare(double sampleRateIn, int /*maxBlockSize*/, int64_t latencyIn = defaultLatencySamples)
     {
+        latencyCur = juce::jlimit<int64_t>(256, 16384, (latencyIn / hopSamples) * hopSamples);
+        if (latencyCur < hopSamples)
+            latencyCur = defaultLatencySamples;
         sampleRate = sampleRateIn;
         detector.prepare(sampleRate);
         for (int ch = 0; ch < 2; ++ch)
@@ -66,7 +70,7 @@ public:
             std::fill(harmWinRing[ch].begin(), harmWinRing[ch].end(), 0.0f);
         }
         totalWritten = 0;
-        outReadAbs = -latencySamples;
+        outReadAbs = -latencyCur;
         synthAbs = outReadAbs;
         harmSynthAbs = outReadAbs;
         framePosAbs = alignDown(outReadAbs, hopSamples);
@@ -104,15 +108,16 @@ public:
         const int64_t outStart = outReadAbs;
         const int64_t outEnd = outStart + numSamples;
 
-        // 2) analysis frames up to a horizon safely inside the written input.
-        // With latency=2048: frame centres reach outEnd+1024, whose 2048-sample
-        // windows end at totalWritten-1 (the last written sample) - still safe.
-        computeFramesUpTo(outEnd + 1024);
-        ensurePulsesUpTo((double)outEnd + 2048.0);
+        // 2) analysis frames up to a latency-derived horizon. Analysis windows
+        // that extend past the newest written sample are zero-padded in
+        // computeFramesUpTo (see there), so low-latency modes stay safe.
+        const int64_t horizon = latencyCur / 2;
+        computeFramesUpTo(outEnd + horizon);
+        ensurePulsesUpTo((double)outEnd + (double)latencyCur);
 
         // 3) PSOLA grains (main voice)
         const double formantRatio = formantFactor(p);
-        while (synthAbs < (double)outEnd + 1024.0)
+        while (synthAbs < (double)outEnd + (double)horizon)
         {
             const Frame f = frameFor(synthAbs);
             const double sourcePulse = nearestPulse(synthAbs);
@@ -131,7 +136,7 @@ public:
         {
             if (harmSynthAbs < synthAbs - 8192.0 || harmSynthAbs > synthAbs + 8192.0)
                 harmSynthAbs = synthAbs;
-            while (harmSynthAbs < (double)outEnd + 1024.0)
+            while (harmSynthAbs < (double)outEnd + (double)horizon)
             {
                 const Frame f = frameFor(harmSynthAbs);
                 const double sourcePulse = nearestPulse(harmSynthAbs);
@@ -279,7 +284,10 @@ private:
 
     void computeFramesUpTo(int64_t targetAbs)
     {
-        const int64_t safeTarget = juce::jmin(targetAbs, totalWritten - 1024);
+        // Allow centres whose window right tail extends past the newest sample:
+        // those taps are zero-padded below (Hann weights there are small), which
+        // is what makes the 1024-sample latency mode usable at all.
+        const int64_t safeTarget = juce::jmin(targetAbs, totalWritten - hopSamples);
         std::vector<float> window((size_t)windowSamples);
 
         while (framePosAbs < safeTarget)
@@ -289,8 +297,11 @@ private:
             {
                 const int64_t absPos = centre - windowSamples / 2 + i;
                 float v = 0.0f;
-                for (int ch = 0; ch < 2; ++ch)
-                    v += inRing[ch][ringIndex(absPos)];
+                if (absPos < totalWritten)
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        v += inRing[ch][ringIndex(absPos)];
+                }
                 window[(size_t)i] = v * 0.5f;
             }
 
@@ -501,14 +512,15 @@ private:
 
     std::array<Frame, (size_t)frameRingSize> frames {};
 
+    int64_t latencyCur = defaultLatencySamples;
     int64_t totalWritten = 0;
-    int64_t outReadAbs = -latencySamples;
-    double synthAbs = (double)-latencySamples;
-    double harmSynthAbs = (double)-latencySamples;
-    int64_t framePosAbs = -latencySamples;
+    int64_t outReadAbs = -defaultLatencySamples;
+    double synthAbs = (double)-defaultLatencySamples;
+    double harmSynthAbs = (double)-defaultLatencySamples;
+    int64_t framePosAbs = -defaultLatencySamples;
 
     std::deque<double> pulses;
-    double lastPulseAbs = (double)-latencySamples;
+    double lastPulseAbs = (double)-defaultLatencySamples;
 
     std::deque<float> medianBuffer;
     float correctedMidiState = 0.0f;

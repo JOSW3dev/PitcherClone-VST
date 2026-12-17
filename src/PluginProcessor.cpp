@@ -36,6 +36,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout PitcherCloneAudioProcessor::
         "mix", "Mix", Range(0.0f, 100.0f, 0.1f), 100.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("bypass", "Bypass All", false));
     params.push_back(std::make_unique<juce::AudioParameterBool>("midiEnable", "MIDI Mode", false));
+    // Realtime latency: Low (1024, default) / Balanced (2048) / Quality (4096).
+    // Changing it resets the corrector and reports the new latency to the host.
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "latencyMode", "Latency",
+        juce::StringArray { "Low 1024", "Balanced 2048", "Quality 4096" },
+        0));
     params.push_back(std::make_unique<juce::AudioParameterBool>("harmonize", "Harmonize", false));
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         "harmonyInterval", "Harmony Interval",
@@ -62,8 +68,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout PitcherCloneAudioProcessor::
 
 void PitcherCloneAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    corrector.prepare(sampleRate, samplesPerBlock);
-    setLatencySamples((int)PitchCorrector::latencySamples);
+    lastSampleRate = sampleRate;
+    lastBlockSize = samplesPerBlock;
+    currentLatencySamples = latencyForMode(selectedLatencyMode());
+    corrector.prepare(sampleRate, samplesPerBlock, currentLatencySamples);
+    setLatencySamples(currentLatencySamples);
     currentMidiNote = -1;
 }
 
@@ -74,6 +83,20 @@ void PitcherCloneAudioProcessor::releaseResources()
 void PitcherCloneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+
+    // Latency mode change (user turned the Latency selector): reset the
+    // corrector with the new delay and report it so the host re-aligns PDC.
+    // One short dropout on switch is expected; changing while stopped via
+    // prepareToPlay is seamless.
+    {
+        const int desiredLatency = latencyForMode(selectedLatencyMode());
+        if (desiredLatency != currentLatencySamples)
+        {
+            currentLatencySamples = desiredLatency;
+            corrector.prepare(lastSampleRate, lastBlockSize, currentLatencySamples);
+            setLatencySamples(currentLatencySamples);
+        }
+    }
 
     const bool midiMode = *apvts.getRawParameterValue("midiEnable") > 0.5f;
     for (const auto meta : midi)

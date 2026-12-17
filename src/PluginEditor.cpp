@@ -91,6 +91,13 @@ PitcherCloneEditor::PitcherCloneEditor(PitcherCloneAudioProcessor& p)
         b->setColour(juce::ToggleButton::tickColourId, juce::Colours::limegreen);
         addAndMakeVisible(b);
     }
+    latencyBox.addItemList({ "Low 1024", "Balanced 2048", "Quality 4096" }, 1);
+    latencyBox.setColour(juce::ComboBox::textColourId, juce::Colours::white);
+    latencyBox.setColour(juce::ComboBox::backgroundColourId, juce::Colours::darkgrey);
+    latencyBox.setTooltip("Latency in samples (default Low 1024 = ~21 ms @ 48 kHz). Higher = better low-note detection.");
+    addAndMakeVisible(latencyBox);
+    latencyAtt = std::make_unique<ComboAttachment>(processor.apvts, "latencyMode", latencyBox);
+
     bypassAtt = std::make_unique<ButtonAttachment>(processor.apvts, "bypass", bypassButton);
     midiAtt = std::make_unique<ButtonAttachment>(processor.apvts, "midiEnable", midiButton);
     harmonizeAtt = std::make_unique<ButtonAttachment>(processor.apvts, "harmonize", harmonizeButton);
@@ -441,10 +448,11 @@ void PitcherCloneEditor::paint(juce::Graphics& g)
     const int oct = (int)std::lround(*processor.apvts.getRawParameterValue("octaveShift"));
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(15.0f, juce::Font::bold));
-    g.drawText((oct > 0 ? "+" : "") + juce::String(oct), getWidth() / 2 - 20, 492, 40, 18, juce::Justification::centred);
+    g.drawText((oct > 0 ? "+" : "") + juce::String(oct), getWidth() / 2 + 62, 492, 40, 18, juce::Justification::centred);
     g.setFont(juce::Font(10.0f));
     g.setColour(juce::Colours::grey);
-    g.drawText("OCTAVES", getWidth() / 2 - 60, 478, 120, 12, juce::Justification::centred);
+    g.drawText("OCTAVES", getWidth() / 2 + 2, 478, 120, 12, juce::Justification::centred);
+    g.drawText("LATENCY", 136, 474, 176, 12, juce::Justification::centred);
 }
 
 void PitcherCloneEditor::resized()
@@ -477,9 +485,10 @@ void PitcherCloneEditor::resized()
         mixSlider.setBounds(16, 404, 170, 24);    // REPLACE MIX
     }
 
-    bypassButton.setBounds(16, 470, 110, 26);
-    midiButton.setBounds(getWidth() / 2 - 190, 488, 100, 28);
-    octaveMinus.setBounds(getWidth() / 2 - 72, 488, 28, 28);
-    octavePlus.setBounds(getWidth() / 2 + 44, 488, 28, 28);
-    harmonizeButton.setBounds(getWidth() / 2 + 90, 488, 140, 28);
+    bypassButton.setBounds(16, 488, 110, 26);
+    latencyBox.setBounds(136, 488, 176, 26);
+    midiButton.setBounds(322, 488, 100, 28);
+    octaveMinus.setBounds(getWidth() / 2 + 32, 488, 28, 28);
+    octavePlus.setBounds(getWidth() / 2 + 104, 488, 28, 28);
+    harmonizeButton.setBounds(getWidth() / 2 + 164, 488, 140, 28);
 }

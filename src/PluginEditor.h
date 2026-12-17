@@ -43,6 +43,7 @@ private:
     juce::Slider pitchRefSlider;
 
     juce::Slider speedSlider, fineTuneSlider, formantSlider, genderSlider, panSlider, mixSlider;
+    juce::ComboBox latencyBox;
     juce::ToggleButton bypassButton { "BYPASS" };
     juce::ToggleButton midiButton { "MIDI" };
     juce::ToggleButton harmonizeButton { "HARMONIZE" };
@@ -51,6 +52,7 @@ private:
 
     std::unique_ptr<SliderAttachment> speedAtt, fineTuneAtt, formantAtt, genderAtt, panAtt, mixAtt, pitchRefAtt;
     std::unique_ptr<ButtonAttachment> bypassAtt, midiAtt, harmonizeAtt;
+    std::unique_ptr<ComboAttachment> latencyAtt;
     std::unique_ptr<ComboAttachment> scaleAtt;
 
     juce::AudioParameterChoice* scalePresetParam = nullptr;

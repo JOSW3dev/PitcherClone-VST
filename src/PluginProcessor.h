@@ -48,9 +48,24 @@ public:
     }
 
 private:
+    int latencyForMode(int mode) const
+    {
+        static const int modes[3] = { 1024, 2048, 4096 };
+        return modes[juce::jlimit(0, 2, mode)];
+    }
+    int selectedLatencyMode() const
+    {
+        if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(apvts.getParameter("latencyMode")))
+            return p->getIndex();
+        return 0;
+    }
+
     juce::AudioProcessorValueTreeState::ParameterLayout createParameters();
     PitchCorrector corrector;
     int currentMidiNote = -1;
+    double lastSampleRate = 44100.0;
+    int lastBlockSize = 512;
+    int currentLatencySamples = 1024;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PitcherCloneAudioProcessor)
 };
