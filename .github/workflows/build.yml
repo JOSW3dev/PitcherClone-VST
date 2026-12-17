@@ -21,39 +21,21 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v4
-        with:
-          key: windows-juce-${{ hashFiles('CMakeLists.txt', 'src/**') }}
-          max-size: 500M
-
-      - name: Cache JUCE FetchContent and Build Deps
+      - name: Cache JUCE and Build Deps
         uses: actions/cache@v4
         with:
           path: |
             build/_deps
             ~/AppData/Local/JUCE
-            ${{ github.workspace }}/build/_deps/JUCE-src
-            ${{ github.workspace }}/build/_deps/JUCE-build
             C:/Users/runneradmin/AppData/Local/JUCE
-          key: windows-juce-deps-${{ hashFiles('CMakeLists.txt') }}-v7.0.12
-          restore-keys: |
-            windows-juce-deps-
-
-      - name: Cache CMake Build
-        uses: actions/cache@v4
-        with:
-          path: |
             build/CMakeCache.txt
             build/CMakeFiles
-            build/PitcherClone_artefacts
-          key: windows-build-${{ hashFiles('CMakeLists.txt', 'src/**') }}
+          key: windows-juce-${{ hashFiles('CMakeLists.txt') }}-v7.0.12-${{ hashFiles('src/**') }}
           restore-keys: |
-            windows-build-
+            windows-juce-
 
-      - name: Configure CMake (with ccache)
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release --parallel
