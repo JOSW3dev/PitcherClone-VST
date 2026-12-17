@@ -479,7 +479,7 @@ void PitcherCloneEditor::resized()
 
     bypassButton.setBounds(16, 470, 110, 26);
     midiButton.setBounds(getWidth() / 2 - 190, 488, 100, 28);
-    octaveMinus.setBounds(getWidth() / 2 - 30, 488, 28, 28);
-    octavePlus.setBounds(getWidth() / 2 + 30, 488, 28, 28);
+    octaveMinus.setBounds(getWidth() / 2 - 72, 488, 28, 28);
+    octavePlus.setBounds(getWidth() / 2 + 44, 488, 28, 28);
     harmonizeButton.setBounds(getWidth() / 2 + 90, 488, 140, 28);
 }
