@@ -46,7 +46,10 @@ public:
         bool voiced = false;
     };
 
-    static constexpr int64_t latencySamples = 8192;
+    // 2048 samples (~43 ms @ 48 kHz): same order as Pitcher-class realtime
+    // correctors. The 8192-sample version was ~170 ms and unusable for live
+    // recording; horizons below are sized against this latency.
+    static constexpr int64_t latencySamples = 2048;
     static constexpr int64_t hopSamples = 256;
     static constexpr int windowSamples = 2048;
 
@@ -101,13 +104,15 @@ public:
         const int64_t outStart = outReadAbs;
         const int64_t outEnd = outStart + numSamples;
 
-        // 2) analysis frames up to a horizon safely inside the written input
-        computeFramesUpTo(outEnd + 4096);
-        ensurePulsesUpTo((double)outEnd + 4096.0);
+        // 2) analysis frames up to a horizon safely inside the written input.
+        // With latency=2048: frame centres reach outEnd+1024, whose 2048-sample
+        // windows end at totalWritten-1 (the last written sample) - still safe.
+        computeFramesUpTo(outEnd + 1024);
+        ensurePulsesUpTo((double)outEnd + 2048.0);
 
         // 3) PSOLA grains (main voice)
         const double formantRatio = formantFactor(p);
-        while (synthAbs < (double)outEnd + 2048.0)
+        while (synthAbs < (double)outEnd + 1024.0)
         {
             const Frame f = frameFor(synthAbs);
             const double sourcePulse = nearestPulse(synthAbs);
@@ -126,7 +131,7 @@ public:
         {
             if (harmSynthAbs < synthAbs - 8192.0 || harmSynthAbs > synthAbs + 8192.0)
                 harmSynthAbs = synthAbs;
-            while (harmSynthAbs < (double)outEnd + 2048.0)
+            while (harmSynthAbs < (double)outEnd + 1024.0)
             {
                 const Frame f = frameFor(harmSynthAbs);
                 const double sourcePulse = nearestPulse(harmSynthAbs);
@@ -252,6 +257,8 @@ private:
 
     float cubicSampleAt(double absPos, int ch) const
     {
+        // Never read unwritten samples (matters at extreme formant ratios with low latency).
+        absPos = juce::jlimit((double)totalWritten - 32768.0, (double)totalWritten - 1.0, absPos);
         auto i0 = (int64_t)std::floor(absPos);
         const double frac = absPos - (double)i0;
         const float y0 = sampleAt(i0 - 1, ch);
